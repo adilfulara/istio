@@ -6,14 +6,17 @@ metadata:
   namespace: istio-system
   labels:
     app: istiod
+    istio.io/rev: canary
 spec:
   selector:
     matchLabels:
       app: istiod
+      istio.io/rev: canary
   template:
     metadata:
       labels:
         app: istiod
+        istio.io/rev: canary
     spec:
       containers:
         - name: discovery

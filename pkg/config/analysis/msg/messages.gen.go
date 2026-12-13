@@ -286,7 +286,7 @@ var (
 
 	// GatewayWildcardSNIHostsNotUnderHost defines a diag.MessageType for message "GatewayWildcardSNIHostsNotUnderHost".
 	// Description: A gateway ignores a TLS match on a PASSTHROUGH server when the match has SNI hosts that are not under the host of the wildcard DYNAMIC_DNS ServiceEntry that the rule sends to.
-	GatewayWildcardSNIHostsNotUnderHost = diag.NewMessageType(diag.Warning, "IST0179", "Gateway %s ignores a match in TLS rule %d: SNI hosts %s must all be under %s. Connections that only this match covers fail.")
+	GatewayWildcardSNIHostsNotUnderHost = diag.NewMessageType(diag.Warning, "IST0179", "Gateway %s ignores a match in TLS rule %d: SNI hosts %s must all be under %s. Connections that only this match covers fail. To route other hosts, give them their own ServiceEntry.")
 
 	// WaypointWildcardSNIMatchIgnored defines a diag.MessageType for message "WaypointWildcardSNIMatchIgnored".
 	// Description: A waypoint ignores a TLS route for a wildcard DYNAMIC_DNS ServiceEntry unless its SNI hosts are exactly the ServiceEntry host.

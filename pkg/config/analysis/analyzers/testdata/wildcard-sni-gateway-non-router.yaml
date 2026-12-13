@@ -76,7 +76,8 @@ spec:
   - match: [{port: 443, sniHosts: ["www.google.com"]}]
     route: [{destination: {host: "*.wikipedia.org", port: {number: 443}}}]
 ---
-# An ambient east-west gateway pod: it runs as a waypoint proxy, not a router.
+# An ambient east-west gateway pod. istiod gives it Istio Gateways only with ambient multi-network, which the
+# analyzer does not read, so no warning.
 apiVersion: v1
 kind: Pod
 metadata:

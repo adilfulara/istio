@@ -54,6 +54,7 @@ kind: Pod
 metadata:
   name: waypoint-1
   namespace: wp-ns
+  annotations: {istio.io/rev: default}
   labels:
     gateway.networking.k8s.io/gateway-name: waypoint
     gateway.istio.io/managed: istio.io-mesh-controller

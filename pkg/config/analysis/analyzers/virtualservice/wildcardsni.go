@@ -68,6 +68,10 @@ const (
 	wildcardTLSFlag             = "ENABLE_WILDCARD_HOST_SERVICE_ENTRIES_FOR_TLS"
 	scopeGatewayToNamespaceFlag = "PILOT_SCOPE_GATEWAY_TO_NAMESPACE"
 	strictGatewayMergingFlag    = "PILOT_ENABLE_STRICT_GATEWAY_MERGING"
+
+	// vsTLSMatchSNIHost is the path of the first SNI host of a TLS match in a VirtualService, for util.ErrorLine.
+	// Required parameters: tls route index, match index.
+	vsTLSMatchSNIHost = "{.spec.tls[%d].match[%d].sniHosts[0]}"
 )
 
 // Metadata implements Analyzer
@@ -145,8 +149,8 @@ func (a *WildcardSNIGatewayAnalyzer) Analyze(c analysis.Context) {
 				continue
 			}
 			gw := gwResource.Message.(*v1alpha3.Gateway)
-			// A Gateway without a selector applies to every gateway pod, and the analyzer cannot tell gateway pods from
-			// pods without a proxy once istioctl strips pod specs, so it stays silent.
+			// A Gateway without a selector applies to every router proxy in scope. The analyzer does not model that
+			// case, so it stays silent.
 			if len(gw.Selector) == 0 {
 				continue
 			}
@@ -186,7 +190,7 @@ func (a *WildcardSNIGatewayAnalyzer) Analyze(c analysis.Context) {
 								continue
 							}
 							m := msg.NewGatewayWildcardSNIHostsNotUnderHost(r, gwFullName, i, fmt.Sprint(match.SniHosts), seHost)
-							if line, ok := util.ErrorLine(r, fmt.Sprintf(util.VSTLSMatchSNIHost, i, j)); ok {
+							if line, ok := util.ErrorLine(r, fmt.Sprintf(vsTLSMatchSNIHost, i, j)); ok {
 								m.Line = line
 							}
 							c.Report(gvk.VirtualService, m)
@@ -274,7 +278,7 @@ func (a *WildcardSNIWaypointAnalyzer) Analyze(c analysis.Context) {
 					}
 					m := msg.NewWaypointWildcardSNIMatchIgnored(r, s.r.Metadata.FullName.String(), i, portList(ports), s.host,
 						fmt.Sprint(tls.Match[j].SniHosts))
-					if line, ok := util.ErrorLine(r, fmt.Sprintf(util.VSTLSMatchSNIHost, i, j)); ok {
+					if line, ok := util.ErrorLine(r, fmt.Sprintf(vsTLSMatchSNIHost, i, j)); ok {
 						m.Line = line
 					}
 					c.Report(gvk.VirtualService, m)
@@ -348,6 +352,10 @@ func readIstiodFlags(c analysis.Context) istiodFlags {
 		gatewaySupport = gatewaySupport && discovery != nil && imageVersionAtLeast(discovery.Image, 1, 33)
 		return true
 	})
+	// Without the wildcard flag the analyzers stop at once, so skip the webhook scan.
+	if !found || !allWildcardTLS {
+		return istiodFlags{}
+	}
 	// Revision tags point to a revision through the istio.io/tag and istio.io/rev labels of their injection webhook.
 	tags := sets.New[string]()
 	c.ForEach(gvk.MutatingWebhookConfiguration, func(r *resource.Instance) bool {
@@ -370,11 +378,13 @@ func readIstiodFlags(c analysis.Context) istiodFlags {
 	}
 }
 
-// imageVersion matches the version at the start of an image tag, such as 1.33.0, 1.33.0-distroless or 1.33.0-beta.1.
-var imageVersion = regexp.MustCompile(`^(\d+)\.(\d+)\.`)
+// imageVersion matches the version at the start of an image tag, such as 1.33.0, 1.33.0-distroless, 1.33.0-beta.1,
+// a nightly 1.33-alpha.<sha> or a local 1.33-dev build.
+var imageVersion = regexp.MustCompile(`^(\d+)\.(\d+)(?:[.-]|$)`)
 
-// imageVersionAtLeast returns true if the image tag starts with a version of at least major.minor. An image without
-// such a tag (a digest only, "latest", a custom tag) has an unknown version and returns false.
+// imageVersionAtLeast returns true if the image tag starts with a version major.minor or later within the same major
+// version. An image without such a tag (a digest only, "latest", a git SHA, a date-based tag such as 2025.11.0) has an
+// unknown version and returns false.
 func imageVersionAtLeast(image string, major, minor int) bool {
 	image, _, _ = strings.Cut(image, "@")
 	i := strings.LastIndex(image, ":")
@@ -387,7 +397,7 @@ func imageVersionAtLeast(image string, major, minor int) bool {
 	}
 	gotMajor, _ := strconv.Atoi(m[1])
 	gotMinor, _ := strconv.Atoi(m[2])
-	return gotMajor > major || (gotMajor == major && gotMinor >= minor)
+	return gotMajor == major && gotMinor >= minor
 }
 
 // revisionOf returns the istio.io/rev label, or "default" without it.
@@ -705,7 +715,7 @@ func (x *gatewayProxyIndex) podsFor(gw *v1alpha3.Gateway, gwNamespace string, co
 	if !x.loaded {
 		x.load()
 	}
-	// A Gateway without a selector applies to all gateway pods (push_context.go, initGateways).
+	// A Gateway without a selector applies to all gateway pods (push_context.go, mergeGateways).
 	selector := klabels.SelectorFromSet(gw.Selector)
 	key := selector.String()
 	scope, strict := x.istiod.scopeGatewayToNamespace, x.istiod.strictGatewayMerging
@@ -835,25 +845,12 @@ func kubeListenerID(r *resource.Instance, listener gatewayv1.SectionName) string
 	return fmt.Sprintf("KubernetesGateway %s/%s", r.Metadata.FullName, listener)
 }
 
-// sanitizeServerHosts mirrors sanitizeServerHostNamespace (pilot/pkg/model/gateway.go).
+// sanitizeServerHosts returns the server hosts as istiod keeps them (sanitizeServerHostNamespace), without a change to
+// the Gateway.
 func sanitizeServerHosts(hosts []string, namespace string) []string {
-	out := make([]string, 0, len(hosts))
-	for _, h := range hosts {
-		ns, name, found := strings.Cut(h, "/")
-		switch {
-		case !found:
-			out = append(out, h)
-		case ns == ".":
-			out = append(out, namespace+"/"+name)
-		case ns == "*" && name == "*":
-			return []string{"*"}
-		case ns == "*":
-			out = append(out, name)
-		default:
-			out = append(out, h)
-		}
-	}
-	return out
+	server := &v1alpha3.Server{Hosts: slices.Clone(hosts)}
+	sanitizeServerHostNamespace(server, namespace)
+	return server.Hosts
 }
 
 // listenerServerHosts mirrors buildHostnameMatch (pilot/pkg/config/kube/gateway/conversion.go) and
@@ -1148,14 +1145,8 @@ func acceptedParents(r *resource.Instance) []gatewayv1.ParentReference {
 }
 
 func refIs(group *gatewayv1.Group, kind *gatewayv1.Kind, wantGroup, wantKind string) bool {
-	g, k := gatewayv1.GroupName, "Gateway"
-	if group != nil {
-		g = string(*group)
-	}
-	if kind != nil {
-		k = string(*kind)
-	}
-	return g == wantGroup && k == wantKind
+	ref := gatewaycommon.NormalizeReference(group, kind, gvk.KubernetesGateway)
+	return ref.Group == wantGroup && ref.Kind == wantKind
 }
 
 // tlsRouteDropped mirrors the errors of buildDestination (pilot/pkg/config/kube/gateway/conversion.go) that make

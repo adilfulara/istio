@@ -785,6 +785,19 @@ spec:
 apiVersion: v1
 kind: Pod
 metadata:
+  name: egw-other-class-1
+  namespace: egress
+  labels:
+    gateway.networking.k8s.io/gateway-name: egw-other-class
+    gateway.istio.io/managed: istio.io-gateway-controller
+  annotations:
+    istio.io/rev: default
+spec:
+  containers: [{name: istio-proxy, image: proxyv2}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
   name: egw-sel-1
   namespace: egress
   labels:
